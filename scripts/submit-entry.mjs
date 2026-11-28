@@ -1,8 +1,6 @@
+import { spawnSync } from 'node:child_process';
 import { accessSync, constants, statSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { spawnSync } from 'node:child_process';
-
-const usage = 'Usage: node scripts/submit-entry.mjs <unpacked-kit-dir> <wallet-keypair-file> [-- <kit submit options>...]';
 
 function isReadableFile(path) {
   try {
@@ -14,49 +12,43 @@ function isReadableFile(path) {
   }
 }
 
-function main(argv) {
-  const [kitArg, keypairArg, separator, ...submitOptions] = argv;
-  if (argv.length === 1 && kitArg === '--help') {
-    console.log(usage);
-    return 0;
-  }
-  if (!kitArg || !keypairArg || (argv.length > 2 && separator !== '--')) {
-    console.error(usage);
+function main([flag, keypairPath, separator, ...submitOptions]) {
+  if (flag !== '--keypair' || !keypairPath || (separator !== undefined && separator !== '--')) {
+    console.error('Usage from the unpacked kit: node <entry>/scripts/submit-entry.mjs --keypair <file> [-- <kit submit options>]');
     return 2;
   }
   if (submitOptions.some((arg) => arg === '--keypair' || arg.startsWith('--keypair='))) {
-    console.error('Specify the payout keypair file only once, as the second argument.');
+    console.error('Supply --keypair once, before the -- separator.');
     return 2;
   }
 
-  // Resolve paths before running the child from the kit directory.
-  const kitDir = resolve(kitArg);
-  const cli = resolve(kitDir, 'cli', 'makefun.mjs');
-  const keypair = resolve(keypairArg);
+  const cwd = process.cwd();
+  const cli = resolve(cwd, 'cli/makefun.mjs');
+  const keypair = resolve(cwd, keypairPath);
   if (!isReadableFile(cli)) {
-    console.error('Cannot read cli/makefun.mjs. Point the first argument at the official unpacked kit.');
+    console.error('Run from the official unpacked make.fun kit containing cli/makefun.mjs.');
     return 2;
   }
   if (!isReadableFile(keypair)) {
-    console.error('The second argument must point to a readable wallet keypair file.');
+    console.error('--keypair must point to a readable wallet keypair file.');
     return 2;
   }
 
-  // Let the kit sign and send the same payload in one invocation.
-  const { status, signal, error } = spawnSync(
-    process.execPath,
-    [cli, 'submit', '--keypair', keypair, ...submitOptions],
-    { cwd: kitDir, stdio: 'inherit', shell: false },
-  );
-  if (error) {
-    console.error(`Could not start the make.fun CLI: ${error.code ?? 'unknown error'}.`);
+  // Let the kit build, sign, and send the same payload in one invocation.
+  const result = spawnSync(process.execPath, [cli, 'submit', '--keypair', keypair, ...submitOptions], {
+    cwd,
+    stdio: 'inherit',
+    shell: false,
+  });
+  if (result.error) {
+    console.error(`Could not launch the make.fun CLI: ${result.error.message}`);
     return 1;
   }
-  if (signal) {
-    console.error(`The make.fun CLI was interrupted by ${signal}. Check the entry status before retrying.`);
+  if (result.signal) {
+    console.error(`The make.fun CLI was terminated by ${result.signal}.`);
     return 1;
   }
-  return status ?? 1;
+  return result.status ?? 1;
 }
 
 process.exitCode = main(process.argv.slice(2));
